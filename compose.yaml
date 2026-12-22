@@ -1,4 +1,4 @@
-services:
+﻿services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -21,8 +21,7 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://celp:celp-local-password@db:5432/celp}
-      CONTEST_JOIN_CODE: ${CONTEST_JOIN_CODE:-CELP24}
-      CONTEST_HOST_CODE: ${CONTEST_HOST_CODE:-HOST24}
+      CONTEST_HOST_CODE: ${CONTEST_HOST_CODE:-SET_A_PRIVATE_HOST_ACTIVATION_CODE}
       API_PORT: 3001
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3001}
       NODE_ENV: production
@@ -34,3 +33,5 @@ services:
 
 volumes:
   celp-postgres:
+
+

@@ -4,17 +4,21 @@ CREATE TABLE IF NOT EXISTS contests (
   duration_seconds integer NOT NULL CHECK (duration_seconds > 0),
   timing_mode text NOT NULL DEFAULT 'per_user',
   starts_at timestamptz,
+  join_password_hash text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE contests ADD COLUMN IF NOT EXISTS timing_mode text NOT NULL DEFAULT 'per_user';
 ALTER TABLE contests ADD COLUMN IF NOT EXISTS starts_at timestamptz;
+ALTER TABLE contests ADD COLUMN IF NOT EXISTS join_password_hash text;
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY,
   email text NOT NULL,
   display_name text NOT NULL CHECK (char_length(display_name) BETWEEN 2 AND 24),
   password_hash text NOT NULL,
+  is_host boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_host boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email));
 CREATE TABLE IF NOT EXISTS auth_sessions (
   id uuid PRIMARY KEY,

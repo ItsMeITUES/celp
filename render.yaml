@@ -11,8 +11,6 @@
         fromDatabase:
           name: celp-db
           property: connectionString
-      - key: CONTEST_JOIN_CODE
-        sync: false
       - key: CONTEST_HOST_CODE
         sync: false
 
@@ -21,3 +19,5 @@ databases:
     plan: free
     databaseName: celp
     user: celp
+
+

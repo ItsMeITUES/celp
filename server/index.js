@@ -45,7 +45,7 @@ async function getParticipant(req, contestId) {
 }
 async function getUser(req) {
   const token = requireToken(req)
-  const result = await pool.query(`SELECT u.id,u.email,u.display_name FROM auth_sessions s JOIN users u ON u.id=s.user_id
+  const result = await pool.query(`SELECT u.id,u.email,u.display_name,u.is_host FROM auth_sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>now()`,[hashToken(token)])
   if (!result.rowCount) throw Object.assign(new Error('Please sign in again.'), { status: 401 })
   return result.rows[0]
@@ -54,10 +54,10 @@ async function issueSession(user) {
   const token=randomBytes(32).toString('base64url')
   const expiresAt=new Date(Date.now()+30*24*60*60*1000)
   await pool.query('INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)',[randomUUID(),user.id,hashToken(token),expiresAt])
-  return {token,user:{id:user.id,email:user.email,displayName:user.display_name}}
+  return {token,user:{id:user.id,email:user.email,displayName:user.display_name,isHost:Boolean(user.is_host)}}
 }
 async function getContest(contestId) {
-  const result = await pool.query('SELECT id,title,duration_seconds,timing_mode,starts_at FROM contests WHERE id = $1', [contestId])
+  const result = await pool.query('SELECT id,title,duration_seconds,timing_mode,starts_at,join_password_hash FROM contests WHERE id = $1', [contestId])
   if (!result.rowCount) throw Object.assign(new Error('Contest not found'), { status: 404 })
   return result.rows[0]
 }
@@ -70,7 +70,7 @@ function contestStatus(contest, now = Date.now()) {
 function publicContest(contest, participantCount, questionCount, now = Date.now()) {
   const status = contestStatus(contest, now)
   const startsAt = contest.starts_at ? new Date(contest.starts_at).toISOString() : null
-  return { id: contest.id, title: contest.title, durationSeconds: contest.duration_seconds, timingMode: contest.timing_mode, startsAt, status, participantCount, questionCount, secondsUntilStart: status === 'upcoming' ? Math.max(0, Math.ceil((new Date(startsAt).getTime() - now) / 1000)) : 0 }
+  return { id: contest.id, title: contest.title, durationSeconds: contest.duration_seconds, timingMode: contest.timing_mode, startsAt, status, participantCount, questionCount, requiresPassword:Boolean(contest.join_password_hash), secondsUntilStart: status === 'upcoming' ? Math.max(0, Math.ceil((new Date(startsAt).getTime() - now) / 1000)) : 0 }
 }
 
 const server = createServer(async (req, res) => {
@@ -93,13 +93,13 @@ const server = createServer(async (req, res) => {
       if(password.length<8||password.length>72)return json(res,400,{error:'Password must be 8 to 72 characters.'})
       const salt=randomBytes(16).toString('hex'),derived=await scrypt(password,salt,64)
       try{
-        const result=await pool.query('INSERT INTO users (id,email,display_name,password_hash) VALUES ($1,$2,$3,$4) RETURNING id,email,display_name',[randomUUID(),email,displayName,`${salt}:${Buffer.from(derived).toString('hex')}`])
+        const result=await pool.query('INSERT INTO users (id,email,display_name,password_hash) VALUES ($1,$2,$3,$4) RETURNING id,email,display_name,is_host',[randomUUID(),email,displayName,`${salt}:${Buffer.from(derived).toString('hex')}`])
         return json(res,201,await issueSession(result.rows[0]))
       }catch(error){if(error.code==='23505')return json(res,409,{error:'An account already exists for that email.'});throw error}
     }
     if(req.method==='POST'&&url.pathname==='/api/auth/login'){
       const body=await readBody(req),email=typeof body.email==='string'?body.email.trim().toLowerCase():''
-      const result=await pool.query('SELECT id,email,display_name,password_hash FROM users WHERE lower(email)=lower($1)',[email])
+      const result=await pool.query('SELECT id,email,display_name,password_hash,is_host FROM users WHERE lower(email)=lower($1)',[email])
       const user=result.rows[0]
       if(!user)return json(res,401,{error:'Email or password is incorrect.'})
       const [salt,stored]=user.password_hash.split(':')
@@ -110,7 +110,13 @@ const server = createServer(async (req, res) => {
     }
     if(req.method==='GET'&&url.pathname==='/api/auth/me'){
       const user=await getUser(req)
-      return json(res,200,{user:{id:user.id,email:user.email,displayName:user.display_name}})
+      return json(res,200,{user:{id:user.id,email:user.email,displayName:user.display_name,isHost:Boolean(user.is_host)}})
+    }
+    if(req.method==='POST'&&url.pathname==='/api/auth/claim-host'){
+      const user=await getUser(req),body=await readBody(req)
+      if(!process.env.CONTEST_HOST_CODE||body.hostCode!==process.env.CONTEST_HOST_CODE)return json(res,403,{error:'Host activation code is not valid.'})
+      await pool.query('UPDATE users SET is_host=true WHERE id=$1',[user.id])
+      return json(res,200,{user:{id:user.id,email:user.email,displayName:user.display_name,isHost:true}})
     }
     if(req.method==='POST'&&url.pathname==='/api/auth/logout'){
       await pool.query('DELETE FROM auth_sessions WHERE token_hash=$1',[hashToken(requireToken(req))])
@@ -128,8 +134,9 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { contests: result.rows.map(row => publicContest(row, row.participant_count, row.question_count)) })
     }
     if (req.method === 'POST' && url.pathname === '/api/contests') {
+      const user = await getUser(req)
+      if (!user.is_host) return json(res, 403, { error: 'Host permission is required to create contests.' })
       const body = await readBody(req)
-      if (!process.env.CONTEST_HOST_CODE || body.hostCode !== process.env.CONTEST_HOST_CODE) return json(res, 403, { error: 'Host code is not valid.' })
       const title = typeof body.title === 'string' ? body.title.trim() : ''
       const timingMode = body.timingMode
       const durationSeconds = Number(body.durationMinutes) * 60
@@ -138,6 +145,14 @@ const server = createServer(async (req, res) => {
       if (!Number.isInteger(durationSeconds) || durationSeconds < 300 || durationSeconds > 21_600) return json(res, 400, { error: 'Duration must be from 5 minutes to 6 hours.' })
       const startsAt = timingMode === 'scheduled' ? new Date(body.startsAt) : null
       if (timingMode === 'scheduled' && (!body.startsAt || Number.isNaN(startsAt.getTime()) || startsAt.getTime() < Date.now() + 60_000)) return json(res, 400, { error: 'Scheduled contests must start at least one minute in the future.' })
+      let joinPasswordHash = null
+      if (body.joinPasswordEnabled) {
+        const joinPassword = typeof body.joinPassword === 'string' ? body.joinPassword : ''
+        if (joinPassword.length < 4 || joinPassword.length > 64) return json(res, 400, { error: 'Contest password must be 4 to 64 characters.' })
+        const salt = randomBytes(16).toString('hex')
+        const derived = await scrypt(joinPassword, salt, 64)
+        joinPasswordHash = `${salt}:${Buffer.from(derived).toString('hex')}`
+      }
       const questions = body.questions
       if (!Array.isArray(questions) || questions.length !== 6) return json(res, 400, { error: 'Create exactly 6 questions for this contest.' })
       for (const [index, question] of questions.entries()) {
@@ -147,7 +162,7 @@ const server = createServer(async (req, res) => {
       const client = await pool.connect()
       try {
         await client.query('BEGIN')
-        const created = await client.query('INSERT INTO contests (id,title,duration_seconds,timing_mode,starts_at) VALUES ($1,$2,$3,$4,$5) RETURNING *', [contestId,title,durationSeconds,timingMode,startsAt])
+        const created = await client.query('INSERT INTO contests (id,title,duration_seconds,timing_mode,starts_at,join_password_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [contestId,title,durationSeconds,timingMode,startsAt,joinPasswordHash])
         for (const [index, question] of questions.entries()) {
           await client.query(`INSERT INTO contest_questions (id,contest_id,skill,prompt,options,answer_index,points,display_order)
             VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`, [`${contestId}-q${index + 1}`,contestId,question.skill,question.prompt.trim(),JSON.stringify(question.options.map(option=>option.trim())),question.answerIndex,question.points,index + 1])
@@ -170,7 +185,13 @@ const server = createServer(async (req, res) => {
       const contest = await getContest(contestId)
       if (contestStatus(contest) === 'ended') return json(res, 409, { error: 'This contest has ended.' })
       const body = await readBody(req)
-      if (typeof body.joinCode !== 'string' || !process.env.CONTEST_JOIN_CODE || body.joinCode !== process.env.CONTEST_JOIN_CODE) return json(res, 403, { error: 'That contest code is not valid.' })
+      if (contest.join_password_hash) {
+        const password = typeof body.joinPassword === 'string' ? body.joinPassword : ''
+        const [salt,stored] = contest.join_password_hash.split(':')
+        const derived = Buffer.from(await scrypt(password,salt,64))
+        const expected = Buffer.from(stored,'hex')
+        if (derived.length !== expected.length || !timingSafeEqual(derived,expected)) return json(res,403,{error:'That contest password is not valid.'})
+      }
       try {
         await pool.query(`INSERT INTO participants (id,contest_id,display_name,user_id) VALUES ($1,$2,$3,$4)
           ON CONFLICT (contest_id,user_id) WHERE user_id IS NOT NULL DO NOTHING`,[randomUUID(),contestId,user.display_name,user.id])
