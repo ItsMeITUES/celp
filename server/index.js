@@ -175,7 +175,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/') && (!route || !route[1])) return json(res, 404, { error: 'Route not found' })
     const contestId = route?.[1]
     const action = route?.[2]
-    if (req.method === 'GET' && !action) {
+    if (req.method === 'GET' && route?.[1] && !action) {
       const contest = await getContest(contestId)
       const counts = await pool.query('SELECT (SELECT count(*)::int FROM participants WHERE contest_id=$1) participants, (SELECT count(*)::int FROM contest_questions WHERE contest_id=$1) questions', [contestId])
       return json(res, 200, { contest: publicContest(contest,counts.rows[0].participants,counts.rows[0].questions) })
