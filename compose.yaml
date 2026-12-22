@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: celp
+      POSTGRES_PASSWORD: celp-local-password
+      POSTGRES_DB: celp
+    ports:
+      - "5432:5432"
+    volumes:
+      - celp-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U celp -d celp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  app:
+    profiles: ["production"]
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://celp:celp-local-password@db:5432/celp}
+      CONTEST_JOIN_CODE: ${CONTEST_JOIN_CODE:-CELP24}
+      CONTEST_HOST_CODE: ${CONTEST_HOST_CODE:-HOST24}
+      API_PORT: 3001
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3001}
+      NODE_ENV: production
+    ports:
+      - "3001:3001"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  celp-postgres:

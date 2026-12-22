@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist/
+.env
+server/data/*.json
+server/data/*.tmp
+.pptx-build/
+output/
+*.png
+*.docx
+*.pptx
+*.inspect.ndjson
