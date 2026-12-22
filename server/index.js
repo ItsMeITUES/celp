@@ -172,9 +172,9 @@ const server = createServer(async (req, res) => {
       } catch (error) { await client.query('ROLLBACK'); throw error }
       finally { client.release() }
     }
-    if (!route || !route[1]) return json(res, 404, { error: 'Route not found' })
-    const contestId = route[1]
-    const action = route[2]
+    if (url.pathname.startsWith('/api/') && (!route || !route[1])) return json(res, 404, { error: 'Route not found' })
+    const contestId = route?.[1]
+    const action = route?.[2]
     if (req.method === 'GET' && !action) {
       const contest = await getContest(contestId)
       const counts = await pool.query('SELECT (SELECT count(*)::int FROM participants WHERE contest_id=$1) participants, (SELECT count(*)::int FROM contest_questions WHERE contest_id=$1) questions', [contestId])
@@ -244,11 +244,10 @@ const server = createServer(async (req, res) => {
         ORDER BY s.score DESC,s.time_taken_seconds ASC,s.submitted_at ASC`,[contestId])
       return json(res,200,{standings:result.rows.map(row=>({...row,penalty:`${String(Math.floor(row.time_taken_seconds/60)).padStart(2,'0')}:${String(row.time_taken_seconds%60).padStart(2,'0')}`}))})
     }
-    if (url.pathname.startsWith('/api/')) return json(res,404,{error:'Route not found'})
     if (req.method === 'GET') {
       let pathname
       try { pathname=decodeURIComponent(url.pathname) } catch { return json(res,400,{error:'Invalid path'}) }
-      const candidate=resolve(staticRoot,`.${pathname}`)
+      const candidate=pathname==='/'?join(staticRoot,'index.html'):resolve(staticRoot,`.${pathname}`)
       if(candidate!==staticRoot&&!candidate.startsWith(staticRoot+sep))return json(res,403,{error:'Forbidden'})
       let filePath=candidate
       let contents
